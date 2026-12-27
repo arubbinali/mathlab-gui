@@ -1,0 +1,53 @@
+name: Release
+
+# A tag like december-2026 becomes a release with the finished app.
+on:
+  push:
+    tags: ["*-20*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - run: python -m pip install pytest pyinstaller==6.22.3
+
+      - run: python -m pytest mathlab-gui shared
+
+      - name: Build
+        run: |
+          python shared/build.py mathlab-gui
+          if ($LASTEXITCODE -ne 0) { throw "The build failed" }
+          Move-Item "dist/MathLab GUI.exe" "dist/MathLab-GUI.exe"
+
+      - name: Check that it opens
+        run: python shared/tests/opens.py dist/MathLab-GUI.exe
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $month, $year = $env:GITHUB_REF_NAME -split "-"
+          $title = $month.Substring(0, 1).ToUpper() + $month.Substring(1) + " " + $year
+          $hash = (Get-FileHash dist/MathLab-GUI.exe -Algorithm SHA256).Hash.ToLower()
+          @(
+            "``MathLab-GUI.exe`` needs Windows 11, or Windows 10 with Microsoft's [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Nothing has to be installed.",
+            "",
+            "The file is not signed, so Windows may ask before it opens it for the first time: **More info**, then **Run anyway**.",
+            "",
+            "SHA-256: ``$hash``"
+          ) | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME dist/MathLab-GUI.exe --verify-tag --title $title --notes-file notes.md
+          if ($LASTEXITCODE -ne 0) { throw "The release failed" }
